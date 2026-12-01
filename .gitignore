@@ -1,0 +1,10 @@
+# Rust build output
+/target
+
+# Rendered images
+/output/
+*.ppm
+
+# OS junk
+.DS_Store
+Thumbs.db
