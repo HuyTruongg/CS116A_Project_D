@@ -1,10 +1,5 @@
-# Rust build output
 /target
-
-# Rendered images
-/output/
-*.ppm
-
-# OS junk
+*.blend1
+test_*.png
 .DS_Store
 Thumbs.db
