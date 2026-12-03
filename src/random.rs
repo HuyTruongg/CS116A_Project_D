@@ -1,13 +1,21 @@
 //! random.rs
 //!
-//! Final project: distributed ray tracing needs random numbers for every
+//! Distributed ray tracing needs random numbers for every
 //! sample (where in the pixel, where on the light, where on the lens).
 //!
-//! A tiny random number generator (a "linear congruential generator"),
-//! so the project needs no extra crate. The same seed always gives the
-//! same numbers, so every run renders exactly the same image.
+//! Random number generator (linear congruential generator)
+//!
+//! The same seed always gives the same numbers, so every run
+//! renders exactly the same image.
 
 use glam::Vec3;
+
+const MULTIPLIER: u64 = 1664525;
+const INCREMENT: u64 = 1013904223;
+/// 2^32: one more than the biggest u32.
+const TWO_TO_THE_32: u64 = 4_294_967_296;
+/// 2^24: an f32 holds 24 bits exactly.
+const TWO_TO_THE_24: f32 = 16_777_216.0;
 
 pub struct Random {
     state: u32,
@@ -20,11 +28,19 @@ impl Random {
 
     /// The next random number, from 0 up to (not including) 1.
     pub fn next(&mut self) -> f32 {
-        // state = state * 1664525 + 1013904223, letting the number wrap
-        // around past the largest u32 instead of overflowing.
-        self.state = self.state.wrapping_mul(1664525).wrapping_add(1013904223);
-        // The top 24 bits, divided by 2^24, give a number in [0, 1).
-        (self.state >> 8) as f32 / 16_777_216.0
+        // state = (state * MULTIPLIER + INCREMENT) mod 2^32.
+        // The multiply can be bigger than a u32 holds, so it is done in a
+        // u64, and "% 2^32" keeps the part that fits back in the u32.
+        let big = (self.state as u64) * MULTIPLIER + INCREMENT;
+        self.state = (big % TWO_TO_THE_32) as u32;
+
+        // keep the top 24 of the 32 bits. Dividing by 256 = 2^8
+        // drops the lowest 8 bits, which are the least random ones.
+        let top_24_bits = self.state / 256;
+
+        // divide by 2^24. The biggest 24-bit number is 2^24 - 1,
+        // so the answer is from 0 up to (not including) 1.
+        top_24_bits as f32 / TWO_TO_THE_24
     }
 
     /// A random number from `low` to `high`.
