@@ -1,6 +1,7 @@
 //! material.rs
 //!
-//! Materials and the Blinn-Phong shader, with hard shadows.
+//! Materials and the Blinn-Phong shader, with hard shadows from point
+//! lights and soft shadows from area lights (final project).
 //!
 //! For each hit (Lectures 8 and 9):
 //!   L = ka Ia  +  sum over visible lights of
@@ -12,8 +13,10 @@
 
 use crate::camera::Ray;
 use crate::film::Color;
+use crate::random::Random;
 use crate::scene::Scene;
 use crate::shape::Hit;
+use glam::Vec3;
 
 /// How far along a shadow ray a hit has to be before it counts.
 /// Without it the shadow ray hits the very surface it starts on, because
@@ -43,51 +46,92 @@ impl Material {
 }
 
 /// The color seen along 'ray' at its nearest 'hit', using Blinn-Phong
-/// shading with hard shadows from every point light in 'scene'.
+/// shading with shadows from every light in 'scene'.
 ///
 /// Based on Lecture 9:
 ///   1. start with the ambient term
-///   2. for each light: shadow test first, then diffuse + specular
-pub fn shade_pixel(hit: &Hit, ray: &Ray, scene: &Scene) -> Color {
+///   2. for each point light: shadow test first, then diffuse + specular
+///   3. for each area light (final project): the same, at n x n random
+///      points spread over the light, each with 1/(n x n) of its
+///      brightness. Points that are blocked add nothing, so a point that
+///      sees half the light gets about half the light: a soft shadow.
+pub fn shade_pixel(hit: &Hit, ray: &Ray, scene: &Scene, random: &mut Random) -> Color {
     let m = hit.material;
-    let n = hit.normal; // unit, facing the viewer
     let v = (-ray.direction).normalize(); // toward the eye
 
     // Ambient: ka Ia with ka = kd. Added once, and even in shadow, so
     // shadows are dark but never pure black.
     let mut color = m.diffuse * scene.ambient;
 
+    // Point lights: hard shadows, as in Stage 2.
     for light in &scene.lights {
-        // l: unit vector from the hit point toward the light.
-        let to_light = light.position - hit.point;
-        let t_light = to_light.length(); // distance to the light
-        let l = to_light / t_light;
-
-        // The surface faces away from this light: it gets no diffuse,
-        // and no highlight either (a highlight on the unlit side would
-        // be wrong). No shadow ray needed.
-        let n_dot_l = n.dot(l);
-        if n_dot_l <= 0.0 {
-            continue;
-        }
-
-        // Shadow test: anything between the point and the light?
-        // Only hits with SHADOW_EPS < t < t_light count
-        // objects beyond the light can't block it.
-        let shadow_ray = Ray::new(hit.point, l);
-        if scene.any_hit(&shadow_ray, SHADOW_EPS, t_light) {
-            continue;
-        }
-
-        // Diffuse (Lambert): kd I max(0, n·l)
-        color += m.diffuse * light.intensity * n_dot_l;
-
-        // Specular (Blinn-Phong): ks I max(0, n·h)^p, with h halfway
-        // between the view and light directions.
-        let h = (v + l).normalize();
-        let n_dot_h = n.dot(h).max(0.0);
-        color += m.specular * light.intensity * n_dot_h.powf(m.shininess);
+        color += light_from_point(hit, v, light.position, light.intensity, scene);
     }
+
+    // Area lights: soft shadows, sampled with jittered points (the same
+    // n x n grid idea as the pixel samples in render.rs).
+    let n = scene.light_samples_per_side;
+    let cell_size = 1.0 / n as f32;
+    let sample_count = (n * n) as f32;
+    for light in &scene.area_lights {
+        let share = light.intensity * (1.0 / sample_count); // each sample's part
+        for j in 0..n {
+            for i in 0..n {
+                // A random point inside cell (i, j) of the light.
+                let s = (i as f32 + random.next()) * cell_size;
+                let t = (j as f32 + random.next()) * cell_size;
+                let light_point = light.point(s, t);
+                color += light_from_point(hit, v, light_point, share, scene);
+            }
+        }
+    }
+
+    color
+}
+
+/// Diffuse + specular light that reaches `hit` from ONE point of light
+/// at `light_position` with brightness `intensity`, or black if the
+/// point is behind the surface or something blocks it (Lecture 9).
+/// `v` is the unit vector from the hit toward the eye.
+fn light_from_point(
+    hit: &Hit,
+    v: Vec3,
+    light_position: Vec3,
+    intensity: Color,
+    scene: &Scene,
+) -> Color {
+    let m = hit.material;
+    let n = hit.normal; // unit, facing the viewer
+
+    // l: unit vector from the hit point toward the light.
+    let to_light = light_position - hit.point;
+    let t_light = to_light.length(); // distance to the light
+    let l = to_light / t_light;
+
+    // The surface faces away from this light: it gets no diffuse,
+    // and no highlight either (a highlight on the unlit side would
+    // be wrong). No shadow ray needed.
+    let n_dot_l = n.dot(l);
+    if n_dot_l <= 0.0 {
+        return Color::BLACK;
+    }
+
+    // Shadow test: anything between the point and the light?
+    // Only hits with SHADOW_EPS < t < t_light count
+    // objects beyond the light can't block it.
+    let shadow_ray = Ray::new(hit.point, l);
+    if scene.any_hit(&shadow_ray, SHADOW_EPS, t_light) {
+        return Color::BLACK;
+    }
+
+    // Diffuse (Lambert): kd I max(0, n·l)
+    let mut color = m.diffuse * intensity * n_dot_l;
+
+    // Specular (Blinn-Phong): ks I max(0, n·h)^p, with h halfway
+    // between the view and light directions.
+    let h = (v + l).normalize();
+    let n_dot_h = n.dot(h).max(0.0);
+    color += m.specular * intensity * n_dot_h.powf(m.shininess);
 
     color
 }
@@ -133,7 +177,7 @@ mod tests {
         let hit = scene
             .nearest_hit(ray, EPS, f32::INFINITY)
             .expect("should hit");
-        shade_pixel(&hit, ray, scene)
+        shade_pixel(&hit, ray, scene, &mut Random::new(1))
     }
 
     #[test]
@@ -233,5 +277,92 @@ mod tests {
         let ray = Ray::new(Vec3::new(-5.0, 1.0, 0.0), Vec3::new(5.0, -1.0, 0.0));
         // ambient 0.1 + only the unblocked overhead light 0.3 (n·l = 1)
         assert!(close(shade(&scene, &ray), gray(0.4)));
+    }
+
+    // ---- Final project, step 2: area lights ----
+
+    use crate::light::AreaLight;
+
+    /// Ground plane, ambient 0.1, a sphere of radius 1 floating at height
+    /// 2.5 (if `blocker`), and ONE light 5 above the origin: an area
+    /// light of side `size`, or a point light when `size` is 0.
+    fn shadow_scene(size: f32, blocker: bool) -> Scene {
+        let mut scene = Scene::new(Color::BLACK, gray(AMBIENT));
+        scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, matte(gray(0.8)))));
+        if blocker {
+            scene.add_shape(Box::new(Sphere::new(
+                Vec3::new(0.0, 2.5, 0.0),
+                1.0,
+                matte(gray(0.8)),
+            )));
+        }
+        let light_center = Vec3::new(0.0, 5.0, 0.0);
+        if size > 0.0 {
+            scene.add_area_light(AreaLight::square(light_center, size, gray(1.0)));
+        } else {
+            scene.add_light(PointLight::new(light_center, gray(1.0)));
+        }
+        scene.light_samples_per_side = 8;
+        scene
+    }
+
+    /// How much of the light reaches the ground point (x, 0, 0), from 0
+    /// (full shadow) to 1 (as lit as with no blocker at all).
+    fn light_fraction(size: f32, x: f32) -> f32 {
+        // The eye ray starts just above the ground, below the sphere, so
+        // it sees the ground and not the top of the sphere.
+        let ray = Ray::new(Vec3::new(x, 0.5, 0.0), Vec3::new(0.0, -1.0, 0.0));
+        let ambient_only = 0.8 * AMBIENT;
+        let with_blocker = shade(&shadow_scene(size, true), &ray).r - ambient_only;
+        let without = shade(&shadow_scene(size, false), &ray).r - ambient_only;
+        with_blocker / without
+    }
+
+    #[test]
+    fn tiny_area_light_acts_like_a_point_light() {
+        // An area light of size 0 is a point light: every sample is the
+        // same point and each gets 1/(n x n) of the brightness.
+        let ray = Ray::new(Vec3::new(2.0, 5.0, 1.0), Vec3::new(0.0, -1.0, 0.0));
+        let point = shade(&shadow_scene(0.0, false), &ray);
+        let mut scene = Scene::new(Color::BLACK, gray(AMBIENT));
+        scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, matte(gray(0.8)))));
+        scene.add_area_light(AreaLight::new(
+            Vec3::new(0.0, 5.0, 0.0),
+            Vec3::ZERO,
+            Vec3::ZERO,
+            gray(1.0),
+        ));
+        let area = shade(&scene, &ray);
+        assert!(close(point, area));
+    }
+
+    #[test]
+    fn point_light_shadow_is_all_or_nothing() {
+        for k in 0..13 {
+            let f = light_fraction(0.0, k as f32 * 0.25);
+            assert!(
+                f < 1e-4 || (f - 1.0).abs() < 1e-4,
+                "fraction {} at step {}",
+                f,
+                k
+            );
+        }
+    }
+
+    #[test]
+    fn area_light_shadow_has_a_soft_edge() {
+        // Right under the sphere: no part of the light is visible.
+        assert!(light_fraction(3.0, 0.0) < 1e-4);
+        // Far away: all of it.
+        assert!((light_fraction(3.0, 5.0) - 1.0).abs() < 1e-4);
+        // Somewhere in between, only part of the light: the penumbra.
+        let mut found_penumbra = false;
+        for k in 0..21 {
+            let f = light_fraction(3.0, k as f32 * 0.25);
+            if f > 0.2 && f < 0.8 {
+                found_penumbra = true;
+            }
+        }
+        assert!(found_penumbra);
     }
 }

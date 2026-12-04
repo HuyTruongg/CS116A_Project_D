@@ -1,14 +1,22 @@
-//! Render loop: for every pixel, fire viewing rays, find what they hit,
-//! shade them with shade_pixel, and store the color on the film.
+//! Ray Tracer - Stage 2, extended for the final project
 //!
-//! Step 1: jittered supersampling (Cook, "Stochastic sampling in computer graphics", 1986)
+//! The render loop (Lecture 6- slide 4): for every
+//! pixel, fire viewing rays, find what they hit, shade them with
+//! `shade_pixel`, and store the color on the film.
 //!
-//! One ray through the pixel center gives jagged edges (aliasing). Instead, split the pixel into
+//! Final project, step 1: jittered supersampling (Cook, "Stochastic
+//! sampling in computer graphics", 1986). One ray through the pixel
+//! center gives jagged edges (aliasing). Instead, split the pixel into
 //! an n x n grid of small cells, fire one ray through a random point in
 //! each cell, and average the colors:
 //!
-//! one random point per cell ("jittered"):  spread out like a grid, so no big gaps,
-//! but random inside each cell, so no regular pattern for the eye to notice.
+//!   +---+---+---+
+//!   | . |  .|.  |    one random point per cell ("jittered"):
+//!   +---+---+---+    spread out like a grid, so no big gaps,
+//!   |  .| . |   |    but random inside each cell, so no regular
+//!   +---+---+---+    pattern for the eye to notice.
+//!   |.  |   | . |
+//!   +---+---+---+
 //!
 
 use crate::camera::{Camera, Ray};
@@ -21,9 +29,9 @@ use crate::scene::Scene;
 const VIEW_T_MIN: f32 = 1e-4;
 
 /// The color seen along one viewing ray.
-pub fn trace(ray: &Ray, scene: &Scene) -> Color {
+pub fn trace(ray: &Ray, scene: &Scene, random: &mut Random) -> Color {
     match scene.nearest_hit(ray, VIEW_T_MIN, f32::INFINITY) {
-        Some(hit) => shade_pixel(&hit, ray, scene),
+        Some(hit) => shade_pixel(&hit, ray, scene, random),
         None => scene.background,
     }
 }
@@ -68,7 +76,7 @@ pub fn render(
                     let t = 1.0 - (y as f32 + dy) / height;
 
                     let ray = camera.ray(s, t);
-                    sum += trace(&ray, scene);
+                    sum += trace(&ray, scene, random);
                 }
             }
 

@@ -1,11 +1,18 @@
 //! main.rs
 //!
 //! CS 116A Final Project, Option D: soft shadows, depth of field and
-//! glossy reflection
+//! glossy reflection (distributed ray tracing, Cook et al. 1984).
 //!
 //! Step 1: jittered supersampling.
-//!     final_1_aa_off.png   1 ray per pixel (base renderer): jagged edges
-//!     final_1_aa_on.png    4 x 4 = 16 jittered rays per pixel: smooth edges
+//!   final_1_aa_off.png   1 ray per pixel (the base renderer): jagged edges
+//!   final_1_aa_on.png    4 x 4 = 16 jittered rays per pixel: smooth edges
+//!
+//! Step 2: area light, soft shadows.
+//!   final_2_hard_shadow.png   point light: hard shadow edges
+//!   final_2_soft_shadow.png   2.5 x 2.5 area light, 4 x 4 light samples
+//!   final_2_light_samples_N.png  the noise-versus-samples strip:
+//!       N = 1, 4, 16, 64 light samples, with 1 ray per pixel so the
+//!       noise from the light samples is not hidden by the pixel samples
 
 mod camera;
 mod film;
@@ -29,7 +36,7 @@ mod texture;
 use camera::Camera;
 use film::{Color, Film};
 use glam::Vec3;
-use light::PointLight;
+use light::{AreaLight, PointLight};
 use material::Material;
 use plane::Plane;
 use random::Random;
@@ -47,13 +54,23 @@ const SEED: u32 = 116;
 /// A specular color of black means no highlight: pure Lambert shading.
 const NO_SPECULAR: Color = Color::BLACK;
 
-/// Where the light is: upper left, in front.
+/// Which light the studio scene uses.
+#[derive(Clone, Copy, PartialEq)]
+enum StudioLight {
+    /// One point light: hard shadows (Stages 2-4).
+    Point,
+    /// A square area light, sampled at n x n points (n = the number).
+    Area(u32),
+}
+
+/// Where the light is, for both kinds: upper left, in front.
 const LIGHT_CENTER: Vec3 = Vec3::new(-5.0, 7.0, 5.0);
+const LIGHT_SIZE: f32 = 2.5;
 
 /// The test scene for the whole project: three spheres in a diagonal
 /// row going away from the camera (near, middle, far), on a gray floor.
 /// The different depths matter later for depth of field.
-fn studio_scene() -> Scene {
+fn studio_scene(light: StudioLight) -> Scene {
     let background = Color::new(0.55, 0.62, 0.75);
     let ambient = Color::new(0.12, 0.12, 0.14);
     let mut scene = Scene::new(background, ambient);
@@ -72,7 +89,15 @@ fn studio_scene() -> Scene {
     scene.add_shape(Box::new(Sphere::new(Vec3::new(2.2, 1.0, -4.5), 1.0, blue)));
 
     let brightness = Color::new(0.9, 0.9, 0.9);
-    scene.add_light(PointLight::new(LIGHT_CENTER, brightness));
+    match light {
+        StudioLight::Point => {
+            scene.add_light(PointLight::new(LIGHT_CENTER, brightness));
+        }
+        StudioLight::Area(samples_per_side) => {
+            scene.add_area_light(AreaLight::square(LIGHT_CENTER, LIGHT_SIZE, brightness));
+            scene.light_samples_per_side = samples_per_side;
+        }
+    }
 
     scene
 }
@@ -83,17 +108,17 @@ fn studio_camera(aspect: f32) -> Camera {
     Camera::new(eye, target, Vec3::Y, 40.0, aspect)
 }
 
-/// Render the studio scene with `samples_per_side` x `samples_per_side`
-/// rays per pixel and save it as `file_name`. Prints how long it took
-/// (for the render-time measurement).
-fn render_studio(samples_per_side: u32, file_name: &str) {
+/// Render the studio scene with `light`, with `samples_per_side` x
+/// `samples_per_side` rays per pixel, and save it as `file_name`.
+/// Prints how long it took (for the render-time measurement).
+fn render_studio(light: StudioLight, samples_per_side: u32, file_name: &str) {
     let start = Instant::now();
     let mut film = Film::new(WIDTH, HEIGHT);
     let camera = studio_camera(film.aspect());
     let mut random = Random::new(SEED);
     render(
         &camera,
-        &studio_scene(),
+        &studio_scene(light),
         &mut film,
         samples_per_side,
         &mut random,
@@ -108,6 +133,16 @@ fn render_studio(samples_per_side: u32, file_name: &str) {
 
 fn main() {
     // Step 1: anti-aliasing off (base renderer) vs on, same camera.
-    render_studio(1, "final_1_aa_off.png");
-    render_studio(4, "final_1_aa_on.png");
+    render_studio(StudioLight::Point, 1, "final_1_aa_off.png");
+    render_studio(StudioLight::Point, 4, "final_1_aa_on.png");
+
+    // Step 2: hard shadow vs soft shadow, both anti-aliased.
+    render_studio(StudioLight::Point, 4, "final_2_hard_shadow.png");
+    render_studio(StudioLight::Area(4), 4, "final_2_soft_shadow.png");
+
+    // Step 2: noise versus light samples, 1 ray per pixel.
+    render_studio(StudioLight::Area(1), 1, "final_2_light_samples_1.png");
+    render_studio(StudioLight::Area(2), 1, "final_2_light_samples_4.png");
+    render_studio(StudioLight::Area(4), 1, "final_2_light_samples_16.png");
+    render_studio(StudioLight::Area(8), 1, "final_2_light_samples_64.png");
 }

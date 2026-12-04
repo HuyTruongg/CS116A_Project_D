@@ -8,7 +8,7 @@
 
 use crate::camera::Ray;
 use crate::film::Color;
-use crate::light::PointLight;
+use crate::light::{AreaLight, PointLight};
 use crate::shape::{Hit, Shape};
 
 pub struct Scene {
@@ -16,6 +16,12 @@ pub struct Scene {
     /// 'Box<dyn Shape>' means "any kind of shape", so spheres and planes can share one list.
     pub shapes: Vec<Box<dyn Shape>>,
     pub lights: Vec<PointLight>,
+    /// Final project: rectangle lights, for soft shadows.
+    pub area_lights: Vec<AreaLight>,
+    /// Each area light is sampled at n x n jittered points for every
+    /// shadow test (n = this number). More samples = smoother penumbra,
+    /// but n x n times as many shadow rays.
+    pub light_samples_per_side: u32,
     /// Ia: a small "light from everywhere" that stands in for light
     /// bouncing around the room. Added at every hit, even in shadow.
     pub ambient: Color,
@@ -29,6 +35,8 @@ impl Scene {
         Scene {
             shapes: Vec::new(),
             lights: Vec::new(),
+            area_lights: Vec::new(),
+            light_samples_per_side: 4,
             ambient,
             background,
         }
@@ -41,6 +49,10 @@ impl Scene {
 
     pub fn add_light(&mut self, light: PointLight) {
         self.lights.push(light);
+    }
+
+    pub fn add_area_light(&mut self, light: AreaLight) {
+        self.area_lights.push(light);
     }
 
     /// The nearest hit with t_min <= t <= t_max, over every shape
