@@ -13,6 +13,12 @@
 //!   final_2_light_samples_N.png  the noise-versus-samples strip:
 //!       N = 1, 4, 16, 64 light samples, with 1 ray per pixel so the
 //!       noise from the light samples is not hidden by the pixel samples
+//!
+//! Step 3: thin-lens camera, depth of field. The same view with the
+//! focus plane moved from the nearest sphere to the farthest:
+//!   final_3_focus_near.png     focused on the red sphere
+//!   final_3_focus_middle.png   focused on the white sphere
+//!   final_3_focus_far.png      focused on the blue sphere
 
 mod camera;
 mod film;
@@ -67,6 +73,15 @@ enum StudioLight {
 const LIGHT_CENTER: Vec3 = Vec3::new(-5.0, 7.0, 5.0);
 const LIGHT_SIZE: f32 = 2.5;
 
+/// The three spheres' centers: near, middle, far from the camera. Named
+/// so the depth-of-field renders can focus on them.
+const RED_CENTER: Vec3 = Vec3::new(-1.6, 1.0, 1.5);
+const WHITE_CENTER: Vec3 = Vec3::new(0.3, 1.0, -1.5);
+const BLUE_CENTER: Vec3 = Vec3::new(2.2, 1.0, -4.5);
+
+/// Lens radius for the depth-of-field renders. Bigger = more blur.
+const APERTURE_RADIUS: f32 = 0.2;
+
 /// The test scene for the whole project: three spheres in a diagonal
 /// row going away from the camera (near, middle, far), on a gray floor.
 /// The different depths matter later for depth of field.
@@ -84,9 +99,9 @@ fn studio_scene(light: StudioLight) -> Scene {
 
     scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, floor)));
     // Radius 1, so each center is 1 above the floor.
-    scene.add_shape(Box::new(Sphere::new(Vec3::new(-1.6, 1.0, 1.5), 1.0, red)));
-    scene.add_shape(Box::new(Sphere::new(Vec3::new(0.3, 1.0, -1.5), 1.0, white)));
-    scene.add_shape(Box::new(Sphere::new(Vec3::new(2.2, 1.0, -4.5), 1.0, blue)));
+    scene.add_shape(Box::new(Sphere::new(RED_CENTER, 1.0, red)));
+    scene.add_shape(Box::new(Sphere::new(WHITE_CENTER, 1.0, white)));
+    scene.add_shape(Box::new(Sphere::new(BLUE_CENTER, 1.0, blue)));
 
     let brightness = Color::new(0.9, 0.9, 0.9);
     match light {
@@ -109,12 +124,29 @@ fn studio_camera(aspect: f32) -> Camera {
 }
 
 /// Render the studio scene with `light`, with `samples_per_side` x
-/// `samples_per_side` rays per pixel, and save it as `file_name`.
-/// Prints how long it took (for the render-time measurement).
+/// `samples_per_side` rays per pixel and a pinhole camera (everything
+/// sharp), and save it as `file_name`.
 fn render_studio(light: StudioLight, samples_per_side: u32, file_name: &str) {
+    render_studio_with_lens(light, samples_per_side, 0.0, Vec3::ZERO, file_name);
+}
+
+/// The same, with a thin-lens camera of radius `aperture_radius`,
+/// focused on the point `focus_on`. Prints how long it took (for the
+/// render-time measurement).
+fn render_studio_with_lens(
+    light: StudioLight,
+    samples_per_side: u32,
+    aperture_radius: f32,
+    focus_on: Vec3,
+    file_name: &str,
+) {
     let start = Instant::now();
     let mut film = Film::new(WIDTH, HEIGHT);
-    let camera = studio_camera(film.aspect());
+    let mut camera = studio_camera(film.aspect());
+    if aperture_radius > 0.0 {
+        let focus_distance = camera.depth_of(focus_on);
+        camera.set_lens(aperture_radius, focus_distance);
+    }
     let mut random = Random::new(SEED);
     render(
         &camera,
@@ -145,4 +177,30 @@ fn main() {
     render_studio(StudioLight::Area(2), 1, "final_2_light_samples_4.png");
     render_studio(StudioLight::Area(4), 1, "final_2_light_samples_16.png");
     render_studio(StudioLight::Area(8), 1, "final_2_light_samples_64.png");
+
+    // Step 3: depth of field, focus moved from near to far. Blur needs
+    // many lens samples, so 6 x 6 = 36 rays per pixel. Each of them
+    // takes 2 x 2 light samples: 144 shadow rays per pixel in total.
+    let light = StudioLight::Area(2);
+    render_studio_with_lens(
+        light,
+        6,
+        APERTURE_RADIUS,
+        RED_CENTER,
+        "final_3_focus_near.png",
+    );
+    render_studio_with_lens(
+        light,
+        6,
+        APERTURE_RADIUS,
+        WHITE_CENTER,
+        "final_3_focus_middle.png",
+    );
+    render_studio_with_lens(
+        light,
+        6,
+        APERTURE_RADIUS,
+        BLUE_CENTER,
+        "final_3_focus_far.png",
+    );
 }

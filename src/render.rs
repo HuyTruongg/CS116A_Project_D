@@ -75,7 +75,7 @@ pub fn render(
                     let s = (x as f32 + dx) / width;
                     let t = 1.0 - (y as f32 + dy) / height;
 
-                    let ray = camera.ray(s, t);
+                    let ray = camera.ray_through_lens(s, t, random);
                     sum += trace(&ray, scene, random);
                 }
             }

@@ -8,9 +8,29 @@
 //!
 //! camera.ray(s, t) returns the primary ray through the
 //! point (s, t) on the view plane, for (s, t) in [0, 1] x [0, 1]
+//!
+//! Final project, step 3: a thin-lens camera for depth of field (Cook et
+//! al. 1984). A pinhole camera starts every ray at one point, so
+//! everything is sharp. A real lens has a size: rays start at random
+//! points on a round lens and all meet again on the focus plane.
+//!
+//!        lens (radius = aperture_radius)      focus plane
+//!           |                                     |
+//!           + .                                   |
+//!           |    ' - . _                          |
+//!     eye   +  - - - - - - - - - - - - - - - - - -* <- focus point:
+//!           |    . - ' ~                          |    sharp
+//!           + '                                   |
+//!           |<---------- focus_distance --------->|
+//!
+//! A point ON the focus plane gets all its rays back at one spot: sharp.
+//! A point in front of or behind it spreads over a little disk: blurry.
+//! A bigger lens = more blur away from the focus plane.
 
+use crate::random::Random;
 use glam::Mat4;
 use glam::Vec3;
+use std::f32::consts::PI;
 use std::fmt;
 
 /// A ray with an origin and a (not necessarily normalized) direction.
@@ -40,6 +60,7 @@ impl Ray {
         self.origin() + t * self.direction()
     }
 
+    #[allow(dead_code)] // from Stage 1, not used by the final project
     pub fn transform(&self, matrix: Mat4) -> Ray {
         Ray::new(
             matrix.transform_point3(self.origin),
@@ -70,6 +91,11 @@ pub struct Camera {
     lower_left: Vec3,
     horizontal: Vec3,
     vertical: Vec3,
+
+    // Thin lens (final project). aperture_radius = 0 is a pinhole camera.
+    aperture_radius: f32,
+    /// Distance from the eye to the focus plane, along the view direction.
+    focus_distance: f32,
 }
 
 impl Camera {
@@ -104,7 +130,24 @@ impl Camera {
             lower_left,
             horizontal,
             vertical,
+            aperture_radius: 0.0, // a pinhole camera until set_lens is called
+            focus_distance: 1.0,
         }
+    }
+
+    /// Turn the camera into a thin-lens camera: rays start on a round lens
+    /// of radius `aperture_radius` and meet on the plane `focus_distance`
+    /// in front of the eye. `aperture_radius = 0` makes it a pinhole again.
+    pub fn set_lens(&mut self, aperture_radius: f32, focus_distance: f32) {
+        self.aperture_radius = aperture_radius;
+        self.focus_distance = focus_distance;
+    }
+
+    /// How far in front of the eye `point` is, measured along the view
+    /// direction. Pass this to set_lens to focus exactly on that point.
+    pub fn depth_of(&self, point: Vec3) -> f32 {
+        // The camera looks down -w, so "in front" is the -w direction.
+        (point - self.origin).dot(-self.w)
     }
 
     /// The primary (perspective) ray through normalized view-plane
@@ -118,15 +161,47 @@ impl Camera {
         Ray::new(self.origin, p - self.origin)
     }
 
+    /// The primary ray through (s, t) for a thin-lens camera.
+    /// With no lens (aperture_radius = 0) it is exactly `ray(s, t)` and
+    /// uses no random numbers, so the base renderer is unchanged.
+    pub fn ray_through_lens(&self, s: f32, t: f32, random: &mut Random) -> Ray {
+        let pinhole = self.ray(s, t);
+        if self.aperture_radius == 0.0 {
+            return pinhole;
+        }
+
+        // 1. The focus point: follow the pinhole ray to the focus plane.
+        //    Its direction reaches the view plane (distance 1) at length 1
+        //    along -w, so multiplying by focus_distance lands on the plane
+        //    focus_distance in front of the eye.
+        let focus_point = self.origin + pinhole.direction * self.focus_distance;
+
+        // 2. A random point on the lens: a disk of radius aperture_radius
+        //    in the camera's u-v plane. The square root keeps the points
+        //    evenly spread: without it they bunch up near the center,
+        //    because the outer rings of a disk have more area.
+        let radius = self.aperture_radius * random.next().sqrt();
+        let angle = random.between(0.0, 2.0 * PI);
+        let on_lens = self.u * (radius * angle.cos()) + self.v * (radius * angle.sin());
+        let start = self.origin + on_lens;
+
+        // 3. The ray from that lens point through the focus point.
+        Ray::new(start, focus_point - start)
+    }
+
+    #[allow(dead_code)] // used by the tests
     pub fn origin(&self) -> Vec3 {
         self.origin
     }
+    #[allow(dead_code)] // used by the tests
     pub fn u(&self) -> Vec3 {
         self.u
     }
+    #[allow(dead_code)] // used by the tests
     pub fn v(&self) -> Vec3 {
         self.v
     }
+    #[allow(dead_code)] // used by the tests
     pub fn w(&self) -> Vec3 {
         self.w
     }
@@ -242,5 +317,55 @@ mod tests {
         assert!((square_corner.y - wide_corner.y).abs() < EPS);
         // ...horizontal (x) component doubled.
         assert!((wide_corner.x - 2.0 * square_corner.x).abs() < EPS);
+    }
+
+    // ---- Final project, step 3: thin lens ----
+
+    #[test]
+    fn no_lens_gives_the_pinhole_ray() {
+        let cam = test_camera();
+        let mut random = Random::new(3);
+        let r = cam.ray_through_lens(0.3, 0.7, &mut random);
+        assert_eq!(r, cam.ray(0.3, 0.7));
+    }
+
+    #[test]
+    fn lens_rays_meet_on_the_focus_plane() {
+        // Focus 5 in front of the eye. Every lens ray for the same (s, t)
+        // must pass through the same point at depth 5: that point is sharp.
+        let mut cam = test_camera();
+        cam.set_lens(0.5, 5.0);
+        let mut random = Random::new(3);
+        let expected = cam.ray(0.3, 0.7).at(5.0);
+        for _ in 0..50 {
+            let r = cam.ray_through_lens(0.3, 0.7, &mut random);
+            // Follow the ray to depth 5 (the camera looks down -z here).
+            let t = (-5.0 - r.origin.z) / r.direction.z;
+            assert!(approx_eq(r.at(t), expected, 1e-4));
+        }
+    }
+
+    #[test]
+    fn lens_rays_start_on_the_lens_disk() {
+        let mut cam = test_camera();
+        cam.set_lens(0.5, 5.0);
+        let mut random = Random::new(3);
+        let mut farthest: f32 = 0.0;
+        for _ in 0..500 {
+            let r = cam.ray_through_lens(0.5, 0.5, &mut random);
+            assert!(r.origin.z.abs() < EPS); // in the lens plane (z = 0)
+            let distance = r.origin.length();
+            assert!(distance <= 0.5 + EPS); // inside the disk
+            farthest = farthest.max(distance);
+        }
+        assert!(farthest > 0.45); // and they really spread over it
+    }
+
+    #[test]
+    fn depth_of_measures_along_the_view_direction() {
+        let cam = test_camera(); // looks down -z from the origin
+        assert!((cam.depth_of(Vec3::new(0.0, 0.0, -7.0)) - 7.0).abs() < EPS);
+        // Moving sideways doesn't change the depth.
+        assert!((cam.depth_of(Vec3::new(3.0, -2.0, -7.0)) - 7.0).abs() < EPS);
     }
 }
