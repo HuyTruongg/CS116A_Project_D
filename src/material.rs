@@ -33,6 +33,15 @@ pub struct Material {
     /// p, the Phong exponent: higher = smaller, sharper highlight,
     /// so the surface looks shinier.
     pub shininess: f32,
+    /// Final project, step 4: how much of the color comes from what the
+    /// surface reflects. 0 = no reflection (Stages 1-4), 1 = a pure
+    /// mirror. In between, the reflection is mixed with the surface's
+    /// own Blinn-Phong color.
+    pub reflectivity: f32,
+    /// How blurry the reflection is. 0 = a sharp mirror; bigger = each
+    /// reflected ray is pushed further off the mirror direction, so the
+    /// reflection gets blurrier (a glossy surface, like brushed metal).
+    pub roughness: f32,
 }
 
 impl Material {
@@ -41,7 +50,18 @@ impl Material {
             diffuse,
             specular,
             shininess,
+            reflectivity: 0.0, // no reflection unless with_reflection is used
+            roughness: 0.0,
         }
+    }
+
+    /// The same material, but reflective:
+    ///   Material::new(...).with_reflection(0.5, 0.1)
+    pub fn with_reflection(self, reflectivity: f32, roughness: f32) -> Self {
+        let mut m = self;
+        m.reflectivity = reflectivity;
+        m.roughness = roughness;
+        m
     }
 }
 

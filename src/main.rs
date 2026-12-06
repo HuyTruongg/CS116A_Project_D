@@ -19,6 +19,12 @@
 //!   final_3_focus_near.png     focused on the red sphere
 //!   final_3_focus_middle.png   focused on the white sphere
 //!   final_3_focus_far.png      focused on the blue sphere
+//!
+//! Step 4: mirror and glossy reflection. The floor and the white sphere
+//! reflect, with the roughness going from 0 (mirror-sharp) to blurry:
+//!   final_4_roughness_0.png     mirror
+//!   final_4_roughness_0.1.png   slightly glossy
+//!   final_4_roughness_0.3.png   very glossy (brushed metal look)
 
 mod camera;
 mod film;
@@ -69,6 +75,16 @@ enum StudioLight {
     Area(u32),
 }
 
+/// Whether the floor and the white sphere reflect.
+#[derive(Clone, Copy, PartialEq)]
+enum Reflections {
+    /// Nothing reflects (Steps 1-3).
+    Off,
+    /// The floor and the white sphere reflect, with this roughness:
+    /// 0 = mirror-sharp, bigger = blurrier.
+    On(f32),
+}
+
 /// Where the light is, for both kinds: upper left, in front.
 const LIGHT_CENTER: Vec3 = Vec3::new(-5.0, 7.0, 5.0);
 const LIGHT_SIZE: f32 = 2.5;
@@ -85,17 +101,27 @@ const APERTURE_RADIUS: f32 = 0.2;
 /// The test scene for the whole project: three spheres in a diagonal
 /// row going away from the camera (near, middle, far), on a gray floor.
 /// The different depths matter later for depth of field.
-fn studio_scene(light: StudioLight) -> Scene {
+fn studio_scene(light: StudioLight, reflections: Reflections) -> Scene {
     let background = Color::new(0.55, 0.62, 0.75);
     let ambient = Color::new(0.12, 0.12, 0.14);
     let mut scene = Scene::new(background, ambient);
 
-    let floor = Material::new(Color::new(0.6, 0.6, 0.6), NO_SPECULAR, 1.0);
+    let mut floor = Material::new(Color::new(0.6, 0.6, 0.6), NO_SPECULAR, 1.0);
 
     let shiny = Color::new(0.5, 0.5, 0.5);
     let red = Material::new(Color::new(0.85, 0.15, 0.12), shiny, 60.0);
-    let white = Material::new(Color::new(0.85, 0.85, 0.85), shiny, 60.0);
+    let mut white = Material::new(Color::new(0.85, 0.85, 0.85), shiny, 60.0);
     let blue = Material::new(Color::new(0.12, 0.25, 0.85), shiny, 60.0);
+
+    match reflections {
+        Reflections::Off => {}
+        Reflections::On(roughness) => {
+            // A polished floor: a third of its color is reflection.
+            floor = floor.with_reflection(0.35, roughness);
+            // A chrome ball: almost all of its color is reflection.
+            white = white.with_reflection(0.85, roughness);
+        }
+    }
 
     scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, floor)));
     // Radius 1, so each center is 1 above the floor.
@@ -127,14 +153,41 @@ fn studio_camera(aspect: f32) -> Camera {
 /// `samples_per_side` rays per pixel and a pinhole camera (everything
 /// sharp), and save it as `file_name`.
 fn render_studio(light: StudioLight, samples_per_side: u32, file_name: &str) {
-    render_studio_with_lens(light, samples_per_side, 0.0, Vec3::ZERO, file_name);
+    render_studio_full(
+        light,
+        Reflections::Off,
+        samples_per_side,
+        0.0,
+        Vec3::ZERO,
+        file_name,
+    );
 }
 
 /// The same, with a thin-lens camera of radius `aperture_radius`,
-/// focused on the point `focus_on`. Prints how long it took (for the
-/// render-time measurement).
+/// focused on the point `focus_on`.
 fn render_studio_with_lens(
     light: StudioLight,
+    samples_per_side: u32,
+    aperture_radius: f32,
+    focus_on: Vec3,
+    file_name: &str,
+) {
+    render_studio_full(
+        light,
+        Reflections::Off,
+        samples_per_side,
+        aperture_radius,
+        focus_on,
+        file_name,
+    );
+}
+
+/// Render the studio scene with every option: the light, reflections,
+/// rays per pixel, and the lens (`aperture_radius` = 0: pinhole camera).
+/// Prints how long it took (for the render-time measurement).
+fn render_studio_full(
+    light: StudioLight,
+    reflections: Reflections,
     samples_per_side: u32,
     aperture_radius: f32,
     focus_on: Vec3,
@@ -150,7 +203,7 @@ fn render_studio_with_lens(
     let mut random = Random::new(SEED);
     render(
         &camera,
-        &studio_scene(light),
+        &studio_scene(light, reflections),
         &mut film,
         samples_per_side,
         &mut random,
@@ -202,5 +255,33 @@ fn main() {
         APERTURE_RADIUS,
         BLUE_CENTER,
         "final_3_focus_far.png",
+    );
+
+    // Step 4: reflections, from mirror-sharp to blurry. No lens, so only
+    // the roughness changes. Glossy reflection needs many rays per pixel
+    // too, so 6 x 6 again.
+    render_studio_full(
+        light,
+        Reflections::On(0.0),
+        6,
+        0.0,
+        Vec3::ZERO,
+        "final_4_roughness_0.png",
+    );
+    render_studio_full(
+        light,
+        Reflections::On(0.1),
+        6,
+        0.0,
+        Vec3::ZERO,
+        "final_4_roughness_0.1.png",
+    );
+    render_studio_full(
+        light,
+        Reflections::On(0.3),
+        6,
+        0.0,
+        Vec3::ZERO,
+        "final_4_roughness_0.3.png",
     );
 }

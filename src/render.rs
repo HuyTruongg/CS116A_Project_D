@@ -24,16 +24,82 @@ use crate::film::{Color, Film};
 use crate::material::shade_pixel;
 use crate::random::Random;
 use crate::scene::Scene;
+use glam::Vec3;
 
 /// Viewing rays ignore hits closer than this to the eye.
 const VIEW_T_MIN: f32 = 1e-4;
 
+/// Reflected rays ignore hits closer than this to the surface they
+/// leave, for the same reason as shadow rays (Lecture 9 - shadow acne):
+/// the hit point is never exactly on the surface, so without it a
+/// reflected ray can hit its own starting surface.
+const REFLECT_T_MIN: f32 = 1e-3;
+
+/// How many times a ray may bounce. Two mirrors facing each other would
+/// otherwise reflect forever.
+pub const MAX_DEPTH: u32 = 5;
+
 /// The color seen along one viewing ray.
 pub fn trace(ray: &Ray, scene: &Scene, random: &mut Random) -> Color {
-    match scene.nearest_hit(ray, VIEW_T_MIN, f32::INFINITY) {
-        Some(hit) => shade_pixel(&hit, ray, scene, random),
-        None => scene.background,
+    trace_from(ray, scene, random, VIEW_T_MIN, 0)
+}
+
+/// The color seen along `ray`, which has already bounced `depth` times.
+///
+/// Final project, step 4: a reflective surface mixes its own color with
+/// the color seen along its reflected ray (Whitted 1980; glossy: Cook
+/// et al. 1984):
+///   color = (1 - k) local  +  k reflected,    k = reflectivity
+fn trace_from(ray: &Ray, scene: &Scene, random: &mut Random, t_min: f32, depth: u32) -> Color {
+    let hit = match scene.nearest_hit(ray, t_min, f32::INFINITY) {
+        Some(hit) => hit,
+        None => return scene.background,
+    };
+
+    // The surface's own color: ambient + lights + shadows.
+    let local = shade_pixel(&hit, ray, scene, random);
+
+    let k = hit.material.reflectivity;
+    if k <= 0.0 || depth >= MAX_DEPTH {
+        return local; // not reflective, or bounced too often already
     }
+
+    // The mirror direction, then pushed off it for a glossy surface.
+    let d = ray.direction.normalize();
+    let mirror = reflect(d, hit.normal);
+    let direction = glossy_direction(mirror, hit.normal, hit.material.roughness, random);
+
+    let bounce = Ray::new(hit.point, direction);
+    let reflected = trace_from(&bounce, scene, random, REFLECT_T_MIN, depth + 1);
+
+    let mut color = local * (1.0 - k);
+    color += reflected * k;
+    color
+}
+
+/// Mirror reflection of direction `d` about the unit normal `n`
+/// (Lecture 10):  r = d - 2 (d·n) n
+pub fn reflect(d: Vec3, n: Vec3) -> Vec3 {
+    d - n * (2.0 * d.dot(n))
+}
+
+/// A direction near the mirror direction, for glossy reflection.
+/// `roughness` = 0 gives the mirror direction itself. Otherwise: add a
+/// random point from a ball of radius `roughness` to the (unit) mirror
+/// direction. The bigger the ball, the further the reflected rays spread,
+/// and the blurrier the reflection.
+///
+/// A direction that ends up pointing into the surface would reflect from
+/// inside the object, so then the mirror direction is used instead.
+pub fn glossy_direction(mirror: Vec3, n: Vec3, roughness: f32, random: &mut Random) -> Vec3 {
+    if roughness <= 0.0 {
+        return mirror;
+    }
+    let direction = (mirror.normalize() + random.in_unit_ball() * roughness).normalize();
+    if direction.dot(n) <= 0.0 {
+        return mirror;
+    }
+    direction
 }
 
 /// Render `scene` through `camera` into `film`.
@@ -189,5 +255,79 @@ mod tests {
         assert!((c.r - background.r).abs() < 1e-5);
         assert!((c.g - background.g).abs() < 1e-5);
         assert!((c.b - background.b).abs() < 1e-5);
+    }
+
+    // ---- Final project, step 4: reflection ----
+
+    use crate::plane::Plane;
+
+    #[test]
+    fn reflect_bounces_off_the_floor() {
+        let r = reflect(Vec3::new(1.0, -1.0, 0.0), Vec3::Y);
+        assert!((r - Vec3::new(1.0, 1.0, 0.0)).length() < 1e-6);
+    }
+
+    /// A black mirror floor (all of its color comes from the reflection)
+    /// and a red ball above it. Ambient light 1 and no lights, so the
+    /// ball's color is just its red.
+    fn mirror_scene(roughness: f32) -> Scene {
+        let mut scene = Scene::new(Color::BLACK, Color::new(1.0, 1.0, 1.0));
+        let mirror = Material::new(Color::BLACK, Color::BLACK, 1.0).with_reflection(1.0, roughness);
+        scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, mirror)));
+        let red = Material::new(Color::new(1.0, 0.0, 0.0), Color::BLACK, 1.0);
+        scene.add_shape(Box::new(Sphere::new(Vec3::new(0.0, 2.0, 0.0), 0.5, red)));
+        scene
+    }
+
+    #[test]
+    fn mirror_floor_shows_the_ball() {
+        // Looking down at the floor at (-2, 0, 0); the mirror ray goes
+        // up and to the right, straight into the ball at (0, 2, 0).
+        let ray = Ray::new(Vec3::new(-3.0, 1.0, 0.0), Vec3::new(1.0, -1.0, 0.0));
+        let c = trace(&ray, &mirror_scene(0.0), &mut Random::new(1));
+        assert!(c.r > 0.9 && c.g < 0.01, "got {:?}", c);
+    }
+
+    #[test]
+    fn mirror_floor_away_from_the_ball_shows_the_background() {
+        let ray = Ray::new(Vec3::new(-3.0, 1.0, 3.0), Vec3::new(1.0, -1.0, 0.0));
+        let c = trace(&ray, &mirror_scene(0.0), &mut Random::new(1));
+        assert!(c.r < 0.01);
+    }
+
+    #[test]
+    fn two_facing_mirrors_stop_after_max_depth() {
+        // Mirrors at y = 0 and y = 1: without MAX_DEPTH this ray would
+        // bounce between them forever.
+        let mut scene = Scene::new(Color::BLACK, Color::BLACK);
+        let mirror = Material::new(Color::BLACK, Color::BLACK, 1.0).with_reflection(1.0, 0.0);
+        scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, mirror)));
+        scene.add_shape(Box::new(Plane::new(
+            Vec3::new(0.0, 1.0, 0.0),
+            -Vec3::Y,
+            mirror,
+        )));
+        let ray = Ray::new(Vec3::new(0.0, 0.5, 0.0), Vec3::new(1.0, -1.0, 0.0));
+        let c = trace(&ray, &scene, &mut Random::new(1));
+        assert_eq!(c, Color::BLACK);
+    }
+
+    #[test]
+    fn glossy_directions_spread_around_the_mirror_direction() {
+        let mut random = Random::new(9);
+        let mirror = Vec3::new(1.0, 1.0, 0.0).normalize();
+        // Roughness 0: exactly the mirror direction.
+        assert_eq!(glossy_direction(mirror, Vec3::Y, 0.0, &mut random), mirror);
+        // Roughness 0.3: unit vectors, above the surface, close to the
+        // mirror direction but not all the same.
+        let mut smallest_dot: f32 = 1.0;
+        for _ in 0..200 {
+            let g = glossy_direction(mirror, Vec3::Y, 0.3, &mut random);
+            assert!((g.length() - 1.0).abs() < 1e-5);
+            assert!(g.dot(Vec3::Y) > 0.0);
+            smallest_dot = smallest_dot.min(g.dot(mirror));
+        }
+        assert!(smallest_dot < 0.99); // they spread...
+        assert!(smallest_dot > 0.9); // ...but not far (within about 25 degrees)
     }
 }

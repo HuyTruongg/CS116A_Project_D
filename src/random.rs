@@ -1,15 +1,15 @@
 //! random.rs
 //!
-//! Distributed ray tracing needs random numbers for every
+//! Final project: distributed ray tracing needs random numbers for every
 //! sample (where in the pixel, where on the light, where on the lens).
 //!
-//! Random number generator (linear congruential generator)
-//!
-//! The same seed always gives the same numbers, so every run
-//! renders exactly the same image.
+//! A tiny random number generator (a "linear congruential generator"),
+//! so the project needs no extra crate. The same seed always gives the
+//! same numbers, so every run renders exactly the same image.
 
 use glam::Vec3;
 
+/// The numbers in the formula (Numerical Recipes, 2nd ed., section 7.1).
 const MULTIPLIER: u64 = 1664525;
 const INCREMENT: u64 = 1013904223;
 /// 2^32: one more than the biggest u32.
@@ -28,17 +28,17 @@ impl Random {
 
     /// The next random number, from 0 up to (not including) 1.
     pub fn next(&mut self) -> f32 {
-        // state = (state * MULTIPLIER + INCREMENT) mod 2^32.
+        // Step 1: the formula  state = (state * MULTIPLIER + INCREMENT) mod 2^32.
         // The multiply can be bigger than a u32 holds, so it is done in a
         // u64, and "% 2^32" keeps the part that fits back in the u32.
         let big = (self.state as u64) * MULTIPLIER + INCREMENT;
         self.state = (big % TWO_TO_THE_32) as u32;
 
-        // keep the top 24 of the 32 bits. Dividing by 256 = 2^8
+        // Step 2: keep the top 24 of the 32 bits. Dividing by 256 = 2^8
         // drops the lowest 8 bits, which are the least random ones.
         let top_24_bits = self.state / 256;
 
-        // divide by 2^24. The biggest 24-bit number is 2^24 - 1,
+        // Step 3: divide by 2^24. The biggest 24-bit number is 2^24 - 1,
         // so the answer is from 0 up to (not including) 1.
         top_24_bits as f32 / TWO_TO_THE_24
     }
