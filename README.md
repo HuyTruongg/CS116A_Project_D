@@ -1,6 +1,6 @@
 # Distributed Ray Tracing: Soft Shadows, Depth of Field and Glossy Reflection
 
-**CS 116A Final Project, Option D** · Huy Truong · Instructor: Kevin M. Smith
+**CS 116A Final Project, Option D** · Gia Truong · Instructor: Kevin M. Smith
 
 ![Hero image: five spheres on a polished floor, focused on the chrome sphere](final_hero.png)
 
@@ -83,7 +83,7 @@ The studio scene with all four effects on (area light with 1 sample per ray, len
 | 16 | 0.55 | 0.0132 |
 | 64 | 2.14 | 0.0067 |
 
-**Conditions:** 512 × 384 pixels; 1, 4, 16 and 64 rays per pixel (reference: 1,024); 0 triangles (3 spheres and a floor plane); 1 thread; Intel Xeon @ 2.10 GHz, 2 cores, Linux, release build.
+**Conditions:** 512 × 384 pixels; 1, 4, 16, and 64 rays per pixel (reference: 1,024); 0 triangles (3 spheres and a floor plane); 1 thread (the renderer is single-threaded); Intel Core i5-14600K, Windows, release build.
 
 **Result:** every 4× more rays halves the error (0.052 → 0.026 → 0.013 → 0.007), while the time grows 4×. That is the Monte Carlo rate, error ∝ 1/√N: halving the noise costs 4 times the render time. The errors are the same on every computer because the seed is fixed; only the times depend on the hardware.
 
