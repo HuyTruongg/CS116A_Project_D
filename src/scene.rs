@@ -22,6 +22,12 @@ pub struct Scene {
     /// shadow test (n = this number). More samples = smoother penumbra,
     /// but n x n times as many shadow rays.
     pub light_samples_per_side: u32,
+    /// Reflected rays ignore hits closer than this to the surface they
+    /// leave (the epsilon fix, Lecture 9 - shadow acne). The hit point is
+    /// never exactly on the surface, so without it a reflected ray can
+    /// hit its own starting surface. 1e-3 by default; main.rs sets it to
+    /// 0 once, on purpose, to render the bug image.
+    pub reflect_t_min: f32,
     /// Ia: a small "light from everywhere" that stands in for light
     /// bouncing around the room. Added at every hit, even in shadow.
     pub ambient: Color,
@@ -37,6 +43,7 @@ impl Scene {
             lights: Vec::new(),
             area_lights: Vec::new(),
             light_samples_per_side: 4,
+            reflect_t_min: 1e-3,
             ambient,
             background,
         }

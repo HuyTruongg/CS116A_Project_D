@@ -29,12 +29,6 @@ use glam::Vec3;
 /// Viewing rays ignore hits closer than this to the eye.
 const VIEW_T_MIN: f32 = 1e-4;
 
-/// Reflected rays ignore hits closer than this to the surface they
-/// leave, for the same reason as shadow rays (Lecture 9 - shadow acne):
-/// the hit point is never exactly on the surface, so without it a
-/// reflected ray can hit its own starting surface.
-const REFLECT_T_MIN: f32 = 1e-3;
-
 /// How many times a ray may bounce. Two mirrors facing each other would
 /// otherwise reflect forever.
 pub const MAX_DEPTH: u32 = 5;
@@ -70,7 +64,7 @@ fn trace_from(ray: &Ray, scene: &Scene, random: &mut Random, t_min: f32, depth: 
     let direction = glossy_direction(mirror, hit.normal, hit.material.roughness, random);
 
     let bounce = Ray::new(hit.point, direction);
-    let reflected = trace_from(&bounce, scene, random, REFLECT_T_MIN, depth + 1);
+    let reflected = trace_from(&bounce, scene, random, scene.reflect_t_min, depth + 1);
 
     let mut color = local * (1.0 - k);
     color += reflected * k;
@@ -78,7 +72,7 @@ fn trace_from(ray: &Ray, scene: &Scene, random: &mut Random, t_min: f32, depth: 
 }
 
 /// Mirror reflection of direction `d` about the unit normal `n`
-/// (Lecture 10):  r = d - 2 (d·n) n
+/// (Lecture 9, slides 12-14):  r = d - 2 (d·n) n
 pub fn reflect(d: Vec3, n: Vec3) -> Vec3 {
     d - n * (2.0 * d.dot(n))
 }

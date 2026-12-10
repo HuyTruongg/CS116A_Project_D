@@ -28,6 +28,11 @@
 //!
 //! Step 5: the hero image, all four effects in one picture.
 //!   final_hero.png   1920 x 1080, 8 x 8 = 64 rays per pixel
+//!
+//! Step 6: a bug and its fix. The step 4 mirror scene with the
+//! reflected rays' epsilon set to 0 (the bug) and to 1e-3 (the fix):
+//!   final_bug_reflect_eps_0.png       speckled chrome, floor loses its reflections
+//!   final_bug_reflect_eps_fixed.png   the same scene, fixed
 
 mod camera;
 mod film;
@@ -297,6 +302,27 @@ fn render_hero(width: u32, height: u32, samples_per_side: u32, file_name: &str) 
     );
 }
 
+/// Step 6: the mirror scene from step 4, with the reflected rays'
+/// epsilon set to `reflect_t_min`. 0 shows the bug: a reflected ray
+/// starts a tiny bit inside or outside its surface and often hits that
+/// same surface again at t close to 0, so the chrome ball gets speckles
+/// and the floor stops showing the spheres. 1e-3 is the fix.
+fn render_reflection_bug(reflect_t_min: f32, file_name: &str) {
+    let start = Instant::now();
+    let mut film = Film::new(WIDTH, HEIGHT);
+    let camera = studio_camera(film.aspect());
+    let mut scene = studio_scene(StudioLight::Area(2), Reflections::On(0.0));
+    scene.reflect_t_min = reflect_t_min;
+    let mut random = Random::new(SEED);
+    render(&camera, &scene, &mut film, 4, &mut random);
+    film.save(file_name);
+    println!(
+        "wrote {} in {:.1} s",
+        file_name,
+        start.elapsed().as_secs_f32()
+    );
+}
+
 fn main() {
     // Step 1: anti-aliasing off (base renderer) vs on, same camera.
     render_studio(StudioLight::Point, 1, "final_1_aa_off.png");
@@ -369,4 +395,8 @@ fn main() {
     // Step 5: the hero image. 64 rays per pixel, each with 2 x 2 light
     // samples, so the soft shadows and the blur come out smooth.
     render_hero(HERO_WIDTH, HERO_HEIGHT, 8, "final_hero.png");
+
+    // Step 6: the bug and its fix, same camera and samples.
+    render_reflection_bug(0.0, "final_bug_reflect_eps_0.png");
+    render_reflection_bug(1e-3, "final_bug_reflect_eps_fixed.png");
 }
