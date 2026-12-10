@@ -33,6 +33,10 @@
 //! reflected rays' epsilon set to 0 (the bug) and to 1e-3 (the fix):
 //!   final_bug_reflect_eps_0.png       speckled chrome, floor loses its reflections
 //!   final_bug_reflect_eps_fixed.png   the same scene, fixed
+//!
+//! Step 7: the measurement. The studio scene with all four effects on,
+//! rendered at 1, 4, 16 and 64 rays per pixel and compared with a
+//! 1024-ray reference. Prints a table and writes it to measurement.csv.
 
 mod camera;
 mod film;
@@ -323,6 +327,73 @@ fn render_reflection_bug(reflect_t_min: f32, file_name: &str) {
     );
 }
 
+/// Step 7: the measurement scene: the studio with every effect on
+/// (area light with 1 sample per ray, lens focused on the white sphere,
+/// glossy reflection), so each ray makes one random choice per effect.
+fn measurement_render(width: u32, height: u32, samples_per_side: u32) -> Film {
+    let mut film = Film::new(width, height);
+    let mut camera = studio_camera(film.aspect());
+    camera.set_lens(APERTURE_RADIUS, camera.depth_of(WHITE_CENTER));
+    let scene = studio_scene(StudioLight::Area(1), Reflections::On(0.1));
+    let mut random = Random::new(SEED);
+    render(&camera, &scene, &mut film, samples_per_side, &mut random);
+    film
+}
+
+/// Root-mean-square error between two images of the same size: how far,
+/// on average, each color channel of `image` is from `reference`, on a
+/// 0-1 scale. Smaller = less noise.
+fn rms_error(image: &Film, reference: &Film) -> f32 {
+    let mut sum = 0.0;
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            let a = image.get_pixel(x, y).clamped();
+            let b = reference.get_pixel(x, y).clamped();
+            sum +=
+                (a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b);
+        }
+    }
+    let count = (image.width() * image.height() * 3) as f32;
+    (sum / count).sqrt()
+}
+
+/// Step 7: render time and noise against rays per pixel. The reference
+/// is 32 x 32 = 1024 rays per pixel, close enough to noise-free.
+/// Monte Carlo theory says the error should halve every time the
+/// number of rays goes up 4 times (error ~ 1 / sqrt(rays)).
+fn measure_samples() {
+    let width = 512;
+    let height = 384;
+    println!(
+        "measurement: {} x {}, 1 thread, 0 triangles (3 spheres and a floor plane)",
+        width, height
+    );
+
+    let start = Instant::now();
+    let reference = measurement_render(width, height, 32);
+    println!(
+        "reference (1024 rays per pixel) took {:.1} s",
+        start.elapsed().as_secs_f32()
+    );
+
+    let mut csv = String::from("rays_per_pixel,seconds,rms_error\n");
+    for n in [1, 2, 4, 8] {
+        let start = Instant::now();
+        let film = measurement_render(width, height, n);
+        let seconds = start.elapsed().as_secs_f32();
+        let error = rms_error(&film, &reference);
+        println!(
+            "{:>4} rays per pixel: {:>6.2} s, RMS error {:.4}",
+            n * n,
+            seconds,
+            error
+        );
+        csv += &format!("{},{:.3},{:.5}\n", n * n, seconds, error);
+    }
+    std::fs::write("measurement.csv", csv).expect("could not write measurement.csv");
+    println!("wrote measurement.csv");
+}
+
 fn main() {
     // Step 1: anti-aliasing off (base renderer) vs on, same camera.
     render_studio(StudioLight::Point, 1, "final_1_aa_off.png");
@@ -399,4 +470,38 @@ fn main() {
     // Step 6: the bug and its fix, same camera and samples.
     render_reflection_bug(0.0, "final_bug_reflect_eps_0.png");
     render_reflection_bug(1e-3, "final_bug_reflect_eps_fixed.png");
+
+    // Step 7: render time and noise against rays per pixel.
+    measure_samples();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A small image with every pixel the same color.
+    fn flat_film(value: f32) -> Film {
+        let mut film = Film::new(4, 3);
+        for y in 0..3 {
+            for x in 0..4 {
+                film.set_pixel(x, y, Color::new(value, value, value));
+            }
+        }
+        film
+    }
+
+    #[test]
+    fn same_image_has_zero_error() {
+        let a = flat_film(0.4);
+        assert_eq!(rms_error(&a, &a), 0.0);
+    }
+
+    #[test]
+    fn error_is_the_size_of_the_difference() {
+        // Every channel of every pixel is off by 0.25, so the
+        // root-mean-square error is exactly 0.25.
+        let a = flat_film(0.5);
+        let b = flat_film(0.25);
+        assert!((rms_error(&a, &b) - 0.25).abs() < 1e-6);
+    }
 }
