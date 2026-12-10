@@ -25,6 +25,9 @@
 //!   final_4_roughness_0.png     mirror
 //!   final_4_roughness_0.1.png   slightly glossy
 //!   final_4_roughness_0.3.png   very glossy (brushed metal look)
+//!
+//! Step 5: the hero image, all four effects in one picture.
+//!   final_hero.png   1920 x 1080, 8 x 8 = 64 rays per pixel
 
 mod camera;
 mod film;
@@ -216,6 +219,84 @@ fn render_studio_full(
     );
 }
 
+/// Size of the hero image: 1920 x 1080 (full HD), for the poster.
+const HERO_WIDTH: u32 = 1920;
+const HERO_HEIGHT: u32 = 1080;
+
+/// The hero scene: all four effects in one picture. Five spheres in a
+/// curved row going away from the camera on a polished dark floor, lit
+/// by one large area light. The camera focuses on the chrome sphere, so
+/// the spheres in front of it and behind it blur (depth of field), the
+/// floor and the metal spheres reflect (glossy reflection), the shadows
+/// have soft edges (area light), and every edge is smooth (anti-aliasing).
+fn hero_scene() -> Scene {
+    let background = Color::new(0.62, 0.70, 0.82);
+    let ambient = Color::new(0.10, 0.10, 0.12);
+    let mut scene = Scene::new(background, ambient);
+
+    // Polished dark stone: a quarter of its color is a slightly blurry
+    // reflection.
+    let floor =
+        Material::new(Color::new(0.22, 0.22, 0.24), NO_SPECULAR, 1.0).with_reflection(0.25, 0.04);
+    scene.add_shape(Box::new(Plane::new(Vec3::ZERO, Vec3::Y, floor)));
+
+    let shiny = Color::new(0.6, 0.6, 0.6);
+    let red = Material::new(Color::new(0.80, 0.10, 0.08), shiny, 80.0);
+    let chrome = Material::new(Color::new(0.9, 0.9, 0.9), shiny, 200.0).with_reflection(0.9, 0.0);
+    let gold = Material::new(Color::new(0.90, 0.58, 0.08), shiny, 60.0).with_reflection(0.4, 0.15);
+    let blue = Material::new(Color::new(0.10, 0.22, 0.80), shiny, 80.0);
+    let white = Material::new(Color::new(0.85, 0.85, 0.85), NO_SPECULAR, 1.0);
+
+    // Near to far. Each sphere sits on the floor: center height = radius.
+    scene.add_shape(Box::new(Sphere::new(HERO_NEAR, 0.8, red)));
+    scene.add_shape(Box::new(Sphere::new(HERO_FOCUS, 1.0, chrome)));
+    scene.add_shape(Box::new(Sphere::new(Vec3::new(2.5, 0.9, -2.2), 0.9, gold)));
+    scene.add_shape(Box::new(Sphere::new(Vec3::new(-2.2, 0.7, -5.0), 0.7, blue)));
+    scene.add_shape(Box::new(Sphere::new(
+        Vec3::new(-5.2, 1.2, -11.0),
+        1.2,
+        white,
+    )));
+
+    // One large square light, high up on the left.
+    let light = AreaLight::square(Vec3::new(-4.0, 8.0, 3.0), 3.0, Color::new(1.0, 1.0, 1.0));
+    scene.add_area_light(light);
+    scene.light_samples_per_side = 2;
+
+    scene
+}
+
+/// The red sphere in front and the chrome sphere the camera focuses on.
+const HERO_NEAR: Vec3 = Vec3::new(-1.4, 0.8, 3.2);
+const HERO_FOCUS: Vec3 = Vec3::new(0.2, 1.0, 0.0);
+
+/// Render the hero image with `samples_per_side` x `samples_per_side`
+/// rays per pixel, a lens of radius 0.12 focused on the chrome sphere,
+/// and save it as `file_name`.
+fn render_hero(width: u32, height: u32, samples_per_side: u32, file_name: &str) {
+    let start = Instant::now();
+    let mut film = Film::new(width, height);
+    let eye = Vec3::new(0.6, 1.5, 8.0);
+    let target = Vec3::new(0.2, 1.0, 0.0);
+    let mut camera = Camera::new(eye, target, Vec3::Y, 35.0, film.aspect());
+    let focus_distance = camera.depth_of(HERO_FOCUS);
+    camera.set_lens(0.12, focus_distance);
+    let mut random = Random::new(SEED);
+    render(
+        &camera,
+        &hero_scene(),
+        &mut film,
+        samples_per_side,
+        &mut random,
+    );
+    film.save(file_name);
+    println!(
+        "wrote {} in {:.1} s",
+        file_name,
+        start.elapsed().as_secs_f32()
+    );
+}
+
 fn main() {
     // Step 1: anti-aliasing off (base renderer) vs on, same camera.
     render_studio(StudioLight::Point, 1, "final_1_aa_off.png");
@@ -284,4 +365,8 @@ fn main() {
         Vec3::ZERO,
         "final_4_roughness_0.3.png",
     );
+
+    // Step 5: the hero image. 64 rays per pixel, each with 2 x 2 light
+    // samples, so the soft shadows and the blur come out smooth.
+    render_hero(HERO_WIDTH, HERO_HEIGHT, 8, "final_hero.png");
 }
