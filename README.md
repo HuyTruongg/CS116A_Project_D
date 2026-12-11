@@ -15,8 +15,6 @@ My course ray tracer, extended from a Whitted ray tracer (sharp shadows, sharp m
 
 Averaging the rays gives the pixel's color. All four effects share the same rays, so they combine at no extra cost.
 
-**Video (5 minutes):** *link to be added after upload to Canvas*
-
 ## Build and run
 
 Needs Rust 1.85 or newer (the crate uses the 2024 edition). From a clean clone:
