@@ -78,10 +78,10 @@ The studio scene with all four effects on (area light with 1 sample per ray, len
 
 | Rays per pixel | Time (s) | RMS error |
 |---:|---:|---:|
-| 1 | 0.03 | 0.0524 |
-| 4 | 0.14 | 0.0263 |
-| 16 | 0.55 | 0.0132 |
-| 64 | 2.14 | 0.0067 |
+| 1 | 0.02 | 0.0524 |
+| 4 | 0.08 | 0.0263 |
+| 16 | 0.32 | 0.0132 |
+| 64 | 1.27 | 0.0067 |
 
 **Conditions:** 512 × 384 pixels; 1, 4, 16, and 64 rays per pixel (reference: 1,024); 0 triangles (3 spheres and a floor plane); 1 thread (the renderer is single-threaded); Intel Core i5-14600K, Windows, release build.
 
